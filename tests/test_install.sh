@@ -1,0 +1,287 @@
+#!/bin/bash
+# Portable tests for the TriView Mac helper. Safe to run on Linux.
+set -eu
+set -o pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+INSTALL="${ROOT}/install.sh"
+FIXTURES="${ROOT}/tests/fixtures"
+PASS=0
+FAIL=0
+
+assert_eq() {
+  local name="$1" expected="$2" actual="$3"
+  if [ "${expected}" = "${actual}" ]; then
+    PASS=$((PASS + 1))
+    printf 'ok  %s\n' "${name}"
+  else
+    FAIL=$((FAIL + 1))
+    printf 'not ok  %s\n' "${name}"
+    printf '    expected: %s\n' "${expected}"
+    printf '    actual:   %s\n' "${actual}"
+  fi
+}
+
+assert_ok() {
+  local name="$1"
+  shift
+  if "$@"; then
+    PASS=$((PASS + 1))
+    printf 'ok  %s\n' "${name}"
+  else
+    FAIL=$((FAIL + 1))
+    printf 'not ok  %s\n' "${name}"
+  fi
+}
+
+assert_fail() {
+  local name="$1"
+  shift
+  if "$@"; then
+    FAIL=$((FAIL + 1))
+    printf 'not ok  %s (expected failure)\n' "${name}"
+  else
+    PASS=$((PASS + 1))
+    printf 'ok  %s\n' "${name}"
+  fi
+}
+
+# Source helper functions without running the installer.
+TRIVIEW_SETUP_LIB_ONLY=1
+# shellcheck source=../install.sh disable=SC1091
+. "${INSTALL}"
+set +e
+set +u
+set +o pipefail
+
+# --- config extraction ---
+html="$(cat "${FIXTURES}/official-setup.html")"
+json="$(extract_setup_config_json "${html}")"
+assert_ok "extracts nd-setup-config JSON" test -n "${json}"
+assert_eq "reads pinned mac url from official fixture" \
+  "https://cdn.shopify.com/s/files/1/0762/1853/2096/files/TriView-Driver-Mac-2.0.1.pkg" \
+  "$(json_get_string "${json}" "mac.url")"
+assert_eq "reads pinned mac sha256 from official fixture" \
+  "b9d3faa469a32283fe2219a097b9687c23d1a26469cbe083e48e156b67b78a9f" \
+  "$(json_get_string "${json}" "mac.sha256")"
+assert_eq "reads windows driver url from official fixture" \
+  "https://cdn.shopify.com/s/files/1/0762/1853/2096/files/TriView-Driver-Windows-2024.9.13.exe" \
+  "$(json_get_string "${json}" "win.url")"
+
+# --- URL and hash guards ---
+assert_ok "accepts official shopify driver URL" \
+  is_allowed_driver_url "https://cdn.shopify.com/s/files/1/0762/1853/2096/files/TriView-Driver-Mac-2.0.1.pkg"
+assert_fail "rejects non-https driver URL" \
+  is_allowed_driver_url "http://cdn.shopify.com/driver.pkg"
+assert_fail "rejects unexpected download host" \
+  is_allowed_driver_url "https://evil.example/driver.pkg"
+assert_ok "accepts 64-char sha256" \
+  is_sha256 "b9d3faa469a32283fe2219a097b9687c23d1a26469cbe083e48e156b67b78a9f"
+assert_fail "rejects short hash" is_sha256 "abc123"
+
+# --- live config handling ---
+use_pinned_config
+assert_eq "pinned version" "2.0.1" "${MAC_VERSION}"
+assert_ok "applies official live config" apply_live_config "${json}"
+assert_eq "live config keeps official hash" \
+  "b9d3faa469a32283fe2219a097b9687c23d1a26469cbe083e48e156b67b78a9f" \
+  "${MAC_SHA256}"
+
+future_json="$(extract_setup_config_json "$(cat "${FIXTURES}/future-setup.html")")"
+assert_ok "accepts a future official version from NomaDesk config" apply_live_config "${future_json}"
+assert_eq "future version number" "2.1.0" "${MAC_VERSION}"
+assert_eq "future hash is taken from official config" \
+  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" \
+  "${MAC_SHA256}"
+
+bad_json="$(extract_setup_config_json "$(cat "${FIXTURES}/untrusted-host-setup.html")")"
+use_pinned_config
+assert_fail "refuses a driver URL that is not from NomaDesk or Shopify" apply_live_config "${bad_json}"
+
+# resolve_driver_config falls back when the live page is missing
+TRIVIEW_SETUP_HTML_FILE="/tmp/triview-missing-setup-page.html"
+rm -f "${TRIVIEW_SETUP_HTML_FILE}"
+resolve_driver_config >/dev/null
+assert_eq "falls back to pinned config when live page is missing" "pinned" "${CONFIG_SOURCE}"
+assert_eq "fallback hash is the known official hash" \
+  "b9d3faa469a32283fe2219a097b9687c23d1a26469cbe083e48e156b67b78a9f" \
+  "${MAC_SHA256}"
+
+TRIVIEW_SETUP_HTML_FILE="${FIXTURES}/future-setup.html"
+resolve_driver_config >/dev/null
+assert_eq "uses live config when the setup page is readable" "live" "${CONFIG_SOURCE}"
+assert_eq "live resolve picks up future version" "2.1.0" "${MAC_VERSION}"
+
+TRIVIEW_SETUP_HTML_FILE="${FIXTURES}/untrusted-host-setup.html"
+resolve_driver_config >/dev/null
+assert_eq "untrusted live URL falls back to pinned driver" "pinned" "${CONFIG_SOURCE}"
+assert_eq "untrusted live URL does not replace the official download" \
+  "https://cdn.shopify.com/s/files/1/0762/1853/2096/files/TriView-Driver-Mac-2.0.1.pkg" \
+  "${MAC_URL}"
+
+# --- checksum ---
+tmpdir="$(mktemp -d /tmp/triview-test.XXXXXX)"
+printf 'triview-test-bytes' > "${tmpdir}/sample.bin"
+sample_hash="$(sha256_file "${tmpdir}/sample.bin")"
+assert_ok "sha256 helper returns a hash" is_sha256 "${sample_hash}"
+
+if (
+  TRIVIEW_SETUP_LIB_ONLY=1
+  # shellcheck source=../install.sh disable=SC1091
+  . "${INSTALL}"
+  verify_sha256 "${tmpdir}/sample.bin" "${sample_hash}"
+) >/dev/null; then
+  PASS=$((PASS + 1))
+  printf 'ok  matching checksum is accepted\n'
+else
+  FAIL=$((FAIL + 1))
+  printf 'not ok  matching checksum is accepted\n'
+fi
+
+if (
+  TRIVIEW_SETUP_LIB_ONLY=1
+  # shellcheck source=../install.sh disable=SC1091
+  . "${INSTALL}"
+  verify_sha256 "${tmpdir}/sample.bin" "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+) >/dev/null 2>&1; then
+  FAIL=$((FAIL + 1))
+  printf 'not ok  mismatched checksum is refused\n'
+else
+  PASS=$((PASS + 1))
+  printf 'ok  mismatched checksum is refused\n'
+fi
+
+# --- signature ---
+assert_ok "trusts Racer Tech Team ID signature text" \
+  signature_text_is_trusted "$(cat "${FIXTURES}/pkgutil-ok.txt")"
+assert_fail "refuses a different Team ID" \
+  signature_text_is_trusted "$(cat "${FIXTURES}/pkgutil-wrong-team.txt")"
+assert_fail "refuses an unsigned package" \
+  signature_text_is_trusted "$(cat "${FIXTURES}/pkgutil-unsigned.txt")"
+
+if (
+  TRIVIEW_SETUP_LIB_ONLY=1
+  TRIVIEW_MOCK_SIGNATURE_FILE="${FIXTURES}/pkgutil-ok.txt"
+  export TRIVIEW_MOCK_SIGNATURE_FILE
+  # shellcheck source=../install.sh disable=SC1091
+  . "${INSTALL}"
+  verify_pkg_signature "${tmpdir}/sample.bin"
+) >/dev/null; then
+  PASS=$((PASS + 1))
+  printf 'ok  verify_pkg_signature accepts mocked Racer Tech signature\n'
+else
+  FAIL=$((FAIL + 1))
+  printf 'not ok  verify_pkg_signature accepts mocked Racer Tech signature\n'
+fi
+
+if (
+  TRIVIEW_SETUP_LIB_ONLY=1
+  TRIVIEW_MOCK_SIGNATURE_FILE="${FIXTURES}/pkgutil-wrong-team.txt"
+  export TRIVIEW_MOCK_SIGNATURE_FILE
+  # shellcheck source=../install.sh disable=SC1091
+  . "${INSTALL}"
+  verify_pkg_signature "${tmpdir}/sample.bin"
+) >/dev/null 2>&1; then
+  FAIL=$((FAIL + 1))
+  printf 'not ok  verify_pkg_signature refuses the wrong signer\n'
+else
+  PASS=$((PASS + 1))
+  printf 'ok  verify_pkg_signature refuses the wrong signer\n'
+fi
+
+# --- already installed / idempotent detection ---
+mkdir -p "${tmpdir}/UsbDisplay.app"
+touch "${tmpdir}/com.racer.usbdisplay.plist"
+if (
+  TRIVIEW_SETUP_LIB_ONLY=1
+  TRIVIEW_USBDISPLAY_APP="${tmpdir}/UsbDisplay.app"
+  TRIVIEW_LAUNCH_AGENT_PLIST="${tmpdir}/com.racer.usbdisplay.plist"
+  export TRIVIEW_SETUP_LIB_ONLY TRIVIEW_USBDISPLAY_APP TRIVIEW_LAUNCH_AGENT_PLIST
+  # shellcheck source=../install.sh disable=SC1091
+  . "${INSTALL}"
+  driver_is_installed
+) ; then
+  PASS=$((PASS + 1))
+  printf 'ok  detects an existing driver install\n'
+else
+  FAIL=$((FAIL + 1))
+  printf 'not ok  detects an existing driver install\n'
+fi
+
+if (
+  TRIVIEW_SETUP_LIB_ONLY=1
+  TRIVIEW_USBDISPLAY_APP="${tmpdir}/missing.app"
+  TRIVIEW_LAUNCH_AGENT_PLIST="${tmpdir}/missing.plist"
+  export TRIVIEW_SETUP_LIB_ONLY TRIVIEW_USBDISPLAY_APP TRIVIEW_LAUNCH_AGENT_PLIST
+  # shellcheck source=../install.sh disable=SC1091
+  . "${INSTALL}"
+  driver_is_installed
+) ; then
+  FAIL=$((FAIL + 1))
+  printf 'not ok  reports driver missing when files are absent\n'
+else
+  PASS=$((PASS + 1))
+  printf 'ok  reports driver missing when files are absent\n'
+fi
+
+# --- non-macOS main path ---
+if [ "$(uname -s)" != "Darwin" ]; then
+  output="$(bash "${INSTALL}" 2>&1 || true)"
+  if printf '%s\n' "${output}" | grep -q "This installer is for a Mac"; then
+    PASS=$((PASS + 1))
+    printf 'ok  refuses to install on non-macOS with a plain-language error\n'
+  else
+    FAIL=$((FAIL + 1))
+    printf 'not ok  refuses to install on non-macOS with a plain-language error\n'
+    printf '%s\n' "${output}"
+  fi
+  if printf '%s\n' "${output}" | grep -q "Own The Algo"; then
+    PASS=$((PASS + 1))
+    printf 'ok  installer output names Own The Algo\n'
+  else
+    FAIL=$((FAIL + 1))
+    printf 'not ok  installer output names Own The Algo\n'
+  fi
+fi
+
+# --- help ---
+help_out="$(bash "${INSTALL}" --help)"
+if printf '%s\n' "${help_out}" | grep -q "Own The Algo"; then
+  PASS=$((PASS + 1))
+  printf 'ok  --help names Own The Algo\n'
+else
+  FAIL=$((FAIL + 1))
+  printf 'not ok  --help names Own The Algo\n'
+fi
+
+# --- installer must not disable Gatekeeper or SIP ---
+if grep -Eq 'spctl --master-disable|csrutil disable' "${INSTALL}"; then
+  FAIL=$((FAIL + 1))
+  printf 'not ok  installer must not disable Gatekeeper or SIP\n'
+else
+  PASS=$((PASS + 1))
+  printf 'ok  installer does not disable Gatekeeper or SIP\n'
+fi
+
+if grep -q 'installer -pkg' "${INSTALL}" && grep -q 'administrator privileges' "${INSTALL}"; then
+  PASS=$((PASS + 1))
+  printf 'ok  installer uses installer -pkg with administrator privileges\n'
+else
+  FAIL=$((FAIL + 1))
+  printf 'not ok  installer uses installer -pkg with administrator privileges\n'
+fi
+
+if grep -q 'launchctl kickstart -k' "${INSTALL}"; then
+  PASS=$((PASS + 1))
+  printf 'ok  installer restarts the driver with launchctl kickstart -k\n'
+else
+  FAIL=$((FAIL + 1))
+  printf 'not ok  installer restarts the driver with launchctl kickstart -k\n'
+fi
+
+rm -rf "${tmpdir}"
+
+printf '\n%s passed, %s failed\n' "${PASS}" "${FAIL}"
+if [ "${FAIL}" -ne 0 ]; then
+  exit 1
+fi

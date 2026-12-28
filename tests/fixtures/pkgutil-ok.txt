@@ -1,0 +1,7 @@
+Package "TriView-Driver-Mac-2.0.1.pkg":
+   Status: signed by a certificate trusted by macOS
+   Certificate Chain:
+    1. Developer ID Installer: Racer Tech Co.,LTD (4U399Q8N9C)
+       SHA256 Fingerprint: 00
+    2. Developer ID Certification Authority
+    3. Apple Root CA

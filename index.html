@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TriView setup for Mac · Own The Algo</title>
+  <meta name="description" content="Easy setup for the NomaDesk TriView portable dual-screen monitor. Provided by Own The Algo. Independent community guide.">
+  <meta name="theme-color" content="#1b2430">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to setup</a>
+
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="brand" href="https://ownthealgo.com">
+        <span class="brand-mark" aria-hidden="true">OTA</span>
+        <span>
+          <strong>Own The Algo</strong>
+          <small>Community setup guide</small>
+        </span>
+      </a>
+      <nav class="header-nav" aria-label="Page">
+        <a href="#setup">Setup</a>
+        <a href="#help">Help</a>
+        <a href="https://github.com/OwnTheAlgo/triview-setup">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero wrap">
+      <p class="eyebrow">NomaDesk TriView · two extra screens, one cable</p>
+      <h1>Let’s get both side screens working.</h1>
+      <p class="lede">This page walks you through setup in plain language. It is meant for the person who just opened the box, including gift recipients.</p>
+      <p class="disclaimer">Provided by <a href="https://ownthealgo.com">Own The Algo</a>. This is an independent community guide, not affiliated with NomaDesk or Racer Tech.</p>
+      <div class="hero-art" aria-hidden="true">
+        <div class="wing">2</div>
+        <div class="laptop">1</div>
+        <div class="wing">3</div>
+      </div>
+    </section>
+
+    <section id="phone-panel" class="wrap panel phone-panel" hidden>
+      <p class="kicker">You’re on a phone</p>
+      <h2>Open this page on your Mac.</h2>
+      <p>The TriView driver installs on the laptop, not on the phone. Send this link to your Mac, then follow the steps there.</p>
+      <div class="link-box">
+        <code id="page-url">https://ownthealgo.github.io/triview-setup/</code>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn" id="copy-link">Copy the link</button>
+        <button type="button" class="btn btn-soft" id="share-link">Share the link</button>
+      </div>
+      <p class="hint" id="copy-status" role="status"></p>
+      <ol class="plain-steps">
+        <li>On a Mac nearby, use AirDrop, Messages, or email to send yourself the link.</li>
+        <li>Open the link in Safari or Chrome on the Mac.</li>
+        <li>Keep this phone page open if you want the pictures while you work.</li>
+      </ol>
+    </section>
+
+    <section class="wrap device-pick" id="device-pick">
+      <h2>Which computer are you using?</h2>
+      <div class="choices">
+        <button type="button" class="choice" data-os="mac">
+          <strong>Mac</strong>
+          <span>MacBook with an M1 chip or later</span>
+        </button>
+        <button type="button" class="choice" data-os="win">
+          <strong>Windows</strong>
+          <span>Windows 10 or later</span>
+        </button>
+      </div>
+    </section>
+
+    <section id="setup" class="wrap mac-setup" hidden>
+      <p class="kicker">Mac setup</p>
+      <h2>One command. Then a few clicks.</h2>
+      <p>Use this copy-and-paste command. A file downloaded from the internet is often stopped by macOS until Apple has notarized it, and this community helper is a small script. The command downloads the official NomaDesk driver, checks it, and asks for your Mac password the normal way.</p>
+
+      <ol class="setup-cards">
+        <li>
+          <h3>Plug in the TriView</h3>
+          <p>Unfold both 15.6-inch screens. Connect the cable to the port marked <strong>V</strong>. Port <strong>P</strong> is power only. A charger in P is optional and makes the screens brighter.</p>
+        </li>
+        <li>
+          <h3>Copy this command</h3>
+          <p>Open Terminal: press <kbd>Command</kbd> + <kbd>Space</kbd>, type <kbd>Terminal</kbd>, then press Return.</p>
+          <div class="command-box">
+            <code id="install-command">curl -fsSL https://ownthealgo.github.io/triview-setup/install.sh -o /tmp/triview-install.sh &amp;&amp; bash /tmp/triview-install.sh</code>
+          </div>
+          <div class="actions">
+            <button type="button" class="btn" id="copy-command">Copy the command</button>
+          </div>
+          <p class="hint" id="command-status" role="status"></p>
+          <p>Paste with <kbd>Command</kbd> + <kbd>V</kbd>, then press Return. When macOS asks for your password, type the password you use to unlock this Mac. The characters stay hidden. That is normal.</p>
+        </li>
+        <li>
+          <h3>Allow Screen Recording</h3>
+          <p>The helper opens <strong>Screen &amp; System Audio Recording</strong>. On recent macOS, UsbDisplay is often missing from the list. If you do not see it:</p>
+          <ol>
+            <li>Click the <strong>+</strong> button under the top list.</li>
+            <li>Choose <strong>Applications → RacerUSB → UsbDisplay</strong>.</li>
+            <li>Turn UsbDisplay on and enter your password if asked.</li>
+          </ol>
+          <p>UsbDisplay is a background app. Double-clicking it will not open a window. You do not need Full Disk Access. The screens worked with Screen Recording alone.</p>
+        </li>
+        <li>
+          <h3>Arrange the screens</h3>
+          <p>When both side screens show your desktop, Displays settings open. Drag the screens into left, center, and right to match your desk.</p>
+        </li>
+      </ol>
+
+      <aside class="note">
+        <strong>What the helper checks.</strong> It downloads the official Mac driver from NomaDesk, never a copy stored in this repository. It refuses to install unless the checksum matches and the package is signed by Racer Tech Co., LTD (Team ID 4U399Q8N9C). It does not turn off Gatekeeper or System Integrity Protection.
+      </aside>
+    </section>
+
+    <section id="windows" class="wrap win-setup" hidden>
+      <p class="kicker">Windows setup</p>
+      <h2>Use the official Windows driver.</h2>
+      <p>This community helper is for Mac. On Windows 10 or later, download the driver from NomaDesk, the maker of the TriView.</p>
+      <div class="actions">
+        <a class="btn" href="https://cdn.shopify.com/s/files/1/0762/1853/2096/files/TriView-Driver-Windows-2024.9.13.exe">Download the Windows driver</a>
+        <a class="btn btn-soft" href="https://www.thenomadesk.com/driver">Open the official driver page</a>
+      </div>
+      <ol class="plain-steps">
+        <li>Plug the cable into the TriView port marked <strong>V</strong>. Port <strong>P</strong> is power only.</li>
+        <li>Run the downloaded installer. If Windows says it protected your PC, click More info, then Run anyway.</li>
+        <li>Restart the laptop, then press <kbd>Windows</kbd> + <kbd>P</kbd> and choose Extend.</li>
+      </ol>
+    </section>
+
+    <section class="wrap facts">
+      <h2>Good to know</h2>
+      <div class="fact-grid">
+        <article>
+          <h3>Two screens, one cable</h3>
+          <p>Each side screen is 15.6 inches and 1920×1080. The TriView sends both pictures over USB, so the laptop needs the display driver once.</p>
+        </article>
+        <article>
+          <h3>Port V, not port P</h3>
+          <p>Port V carries video and data. Port P is power only. If the screens stay dark, check the cable is in V.</p>
+        </article>
+        <article>
+          <h3>Why Screen Recording?</h3>
+          <p>The driver copies the picture for each side screen. macOS asks before any app can do that. Nothing is recorded or saved.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="help" class="wrap help">
+      <h2>If something looks wrong</h2>
+      <details>
+        <summary>The side screens stay black</summary>
+        <p>Confirm the cable is in port V. Confirm UsbDisplay is allowed under Screen &amp; System Audio Recording. If UsbDisplay is missing, click + and add Applications → RacerUSB → UsbDisplay. Then run the setup command again. Without that permission the driver can create empty displays, log “No Rx stream”, and the USB screens may disconnect about 30 seconds later.</p>
+      </details>
+      <details>
+        <summary>Only one side screen works</summary>
+        <p>Unplug the cable, wait five seconds, and plug it firmly back into port V. Try a charger in port P. Then open Displays settings and check that both TriView screens are listed.</p>
+      </details>
+      <details>
+        <summary>The Mac blocked a download</summary>
+        <p>Use the copy-and-paste command on this page. Do not turn off Gatekeeper. If a work Mac asks for an administrator password you do not have, ask your IT team to install the official driver from <a href="https://www.thenomadesk.com/driver">thenomadesk.com/driver</a>.</p>
+      </details>
+      <details>
+        <summary>How to uninstall</summary>
+        <p>Open <strong>Applications → RacerUSB → UninstallGeneralUSBDisplay</strong> and follow the prompts. Then unplug the TriView.</p>
+      </details>
+      <p>NomaDesk support: <a href="mailto:support@thenomadesk.com">support@thenomadesk.com</a></p>
+    </section>
+
+    <section class="wrap qr-section">
+      <h2>QR code for this page</h2>
+      <p>Scan this code to open <a href="https://ownthealgo.github.io/triview-setup/">https://ownthealgo.github.io/triview-setup/</a>.</p>
+      <img class="qr" src="assets/qr-triview-setup.png" width="240" height="240" alt="QR code that opens the TriView setup page">
+    </section>
+
+    <section class="wrap repos">
+      <h2>More from Own The Algo</h2>
+      <p>Other public projects from <a href="https://github.com/OwnTheAlgo">github.com/OwnTheAlgo</a>.</p>
+      <ul id="repo-list" class="repo-list">
+        <li><a href="https://github.com/OwnTheAlgo/MoonShotKIMIK3">MoonShotKIMIK3</a> — Open Frontier Intelligence</li>
+        <li><a href="https://github.com/OwnTheAlgo/buzz">buzz</a> — A hive mind communication platform</li>
+        <li><a href="https://github.com/OwnTheAlgo/AP2">AP2</a> — Building a Secure and Interoperable Future for AI-Driven Payments</li>
+        <li><a href="https://github.com/OwnTheAlgo/otah-cal-diy">otah-cal-diy</a> — Scheduling infrastructure for absolutely everyone</li>
+        <li><a href="https://github.com/OwnTheAlgo/ota-tutorial-media">ota-tutorial-media</a> — Public images linked from Tutorial.Coach drafts</li>
+        <li><a href="https://github.com/OwnTheAlgo/crsbot">crsbot</a> — Open-source Grok Bot alternative</li>
+        <li><a href="https://github.com/OwnTheAlgo/OTA-Agent-Play">OTA-Agent-Play</a> — Playwright web testing and automation</li>
+      </ul>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <p><strong>Provided by <a href="https://ownthealgo.com">Own The Algo</a></strong> · <a href="https://github.com/OwnTheAlgo">github.com/OwnTheAlgo</a></p>
+      <p>This is an independent community guide. It is not affiliated with NomaDesk or Racer Tech. TriView, NomaDesk, and UsbDisplay belong to their owners. The official drivers remain on NomaDesk’s site.</p>
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
