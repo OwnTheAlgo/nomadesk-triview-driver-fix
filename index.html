@@ -89,7 +89,7 @@
           <h3>Copy this command</h3>
           <p>Open Terminal: press <kbd>Command</kbd> + <kbd>Space</kbd>, type <kbd>Terminal</kbd>, then press Return.</p>
           <div class="command-box">
-            <code id="install-command">curl -fsSL https://ownthealgo.github.io/triview-setup/install.sh -o /tmp/triview-install.sh &amp;&amp; bash /tmp/triview-install.sh</code>
+            <code id="install-command">triview_installer="$(mktemp -t triview-install)" &amp;&amp; curl -fsSL https://ownthealgo.github.io/triview-setup/install.sh -o "$triview_installer" &amp;&amp; bash "$triview_installer"</code>
           </div>
           <div class="actions">
             <button type="button" class="btn" id="copy-command">Copy the command</button>

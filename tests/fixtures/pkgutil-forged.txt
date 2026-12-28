@@ -1,0 +1,11 @@
+Package "TriView-Driver-Mac-2.0.1.pkg":
+   Status: signed by a developer certificate issued by Apple for distribution
+   Signed with a trusted timestamp on: 2026-10-29 06:44:28 +0000
+   Certificate Chain:
+    1. Developer ID Installer: Definitely Not Racer (4U399Q8N9C)
+       Expires: 2031-08-12 02:24:02 +0000
+       SHA256 Fingerprint:
+           B8 DC D3 EF C8 FC 86 CC C5 7C 0A E8 9A 2E 05 59 F1 D6 E9 18 0C C0
+           note: 4U399Q8N9C appears here to fool a substring check
+    2. Developer ID Certification Authority
+    3. Apple Root CA

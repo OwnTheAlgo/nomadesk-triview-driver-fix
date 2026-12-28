@@ -1,7 +1,7 @@
 (function () {
   var PAGE_URL = "https://ownthealgo.github.io/triview-setup/";
   var INSTALL_COMMAND =
-    'curl -fsSL https://ownthealgo.github.io/triview-setup/install.sh -o /tmp/triview-install.sh && bash /tmp/triview-install.sh';
+    'triview_installer="$(mktemp -t triview-install)" && curl -fsSL https://ownthealgo.github.io/triview-setup/install.sh -o "$triview_installer" && bash "$triview_installer"';
 
   var fallbackRepos = [
     { name: "MoonShotKIMIK3", description: "Open Frontier Intelligence", html_url: "https://github.com/OwnTheAlgo/MoonShotKIMIK3" },

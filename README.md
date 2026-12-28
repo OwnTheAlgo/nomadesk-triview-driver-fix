@@ -25,7 +25,7 @@ A copy-and-paste command is the reliable path for most people. A helper download
 3. Paste this command and press Return:
 
 ```bash
-curl -fsSL https://ownthealgo.github.io/triview-setup/install.sh -o /tmp/triview-install.sh && bash /tmp/triview-install.sh
+triview_installer="$(mktemp -t triview-install)" && curl -fsSL https://ownthealgo.github.io/triview-setup/install.sh -o "$triview_installer" && bash "$triview_installer"
 ```
 
 4. Enter your Mac password when asked. The characters stay hidden. That is normal.
@@ -39,7 +39,7 @@ curl -fsSL https://ownthealgo.github.io/triview-setup/install.sh -o /tmp/triview
 If GitHub Pages is not live yet, use the repository copy of the same script:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/OwnTheAlgo/triview-setup/main/install.sh -o /tmp/triview-install.sh && bash /tmp/triview-install.sh
+triview_installer="$(mktemp -t triview-install)" && curl -fsSL https://raw.githubusercontent.com/OwnTheAlgo/triview-setup/main/install.sh -o "$triview_installer" && bash "$triview_installer"
 ```
 
 ### What the Mac helper does
@@ -50,7 +50,8 @@ curl -fsSL https://raw.githubusercontent.com/OwnTheAlgo/triview-setup/main/insta
   - URL: `https://cdn.shopify.com/s/files/1/0762/1853/2096/files/TriView-Driver-Mac-2.0.1.pkg`
   - SHA-256: `b9d3faa469a32283fe2219a097b9687c23d1a26469cbe083e48e156b67b78a9f`
 - Refuses to install unless the checksum matches **and** the package is signed by Racer Tech Co., LTD (Team ID `4U399Q8N9C`). A future official version is accepted only with a NomaDesk URL, a SHA-256 from that config, and the same Racer Tech signature.
-- Installs with `installer -pkg … -target /` after the normal macOS administrator prompt. The official package is signed but not notarized, so a double-click is blocked by Gatekeeper. This helper does not disable Gatekeeper or SIP.
+- Installs with `/usr/sbin/installer -pkg … -target /` after the normal macOS administrator prompt. The official package is signed but not notarized, so a double-click is blocked by Gatekeeper. This helper does not disable Gatekeeper or SIP.
+- Checks the package with `pkgutil --check-signature`: the command must succeed, the status must say it is signed by a developer certificate issued by Apple, the leaf certificate must be exactly `Developer ID Installer: Racer Tech Co.,LTD (4U399Q8N9C)`, and the chain must end at Apple Root CA.
 - Starts the launch agent `com.racer.usbdisplay` (`/Library/LaunchAgents/com.racer.usbdisplay.plist`) in your GUI session.
 - Opens Screen Recording settings and waits for you to allow UsbDisplay (`/Applications/RacerUSB/UsbDisplay.app`, bundle id `com.racertech.Neptunus`).
 - Restarts the driver with `launchctl kickstart -k gui/$(id -u)/com.racer.usbdisplay`.

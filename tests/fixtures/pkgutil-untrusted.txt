@@ -1,0 +1,6 @@
+Package "TriView-Driver-Mac-2.0.1.pkg":
+   Status: CSSMERR_TP_NOT_TRUSTED
+   Certificate Chain:
+    1. Developer ID Installer: Racer Tech Co.,LTD (4U399Q8N9C)
+    2. Developer ID Certification Authority
+    3. Some Other Root CA
