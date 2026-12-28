@@ -68,6 +68,36 @@ assert_eq "reads windows driver url from official fixture" \
   "https://cdn.shopify.com/s/files/1/0762/1853/2096/files/TriView-Driver-Windows-2024.9.13.exe" \
   "$(json_get_string "${json}" "win.url")"
 
+missing_mac_json="$(cat "${FIXTURES}/mac-missing-win-present.json")"
+if json_get_string "${missing_mac_json}" "mac.url" >/dev/null 2>&1; then
+  FAIL=$((FAIL + 1))
+  printf 'not ok  missing mac.url must not fall through to the Windows url\n'
+else
+  PASS=$((PASS + 1))
+  printf 'ok  missing mac.url must not fall through to the Windows url\n'
+fi
+assert_eq "fallback parser reads mac.file without using Windows fields" \
+  "TriView-Driver-Mac-2.0.1.pkg" \
+  "$(json_get_string_fallback "${missing_mac_json}" "mac.file")"
+if json_get_string_fallback "${missing_mac_json}" "mac.url" >/dev/null 2>&1; then
+  FAIL=$((FAIL + 1))
+  printf 'not ok  fallback parser must not return the Windows url for mac.url\n'
+else
+  PASS=$((PASS + 1))
+  printf 'ok  fallback parser must not return the Windows url for mac.url\n'
+fi
+assert_eq "fallback parser can still read the Windows url when asked" \
+  "https://cdn.shopify.com/s/files/1/0762/1853/2096/files/TriView-Driver-Windows-2024.9.13.exe" \
+  "$(json_get_string_fallback "${missing_mac_json}" "win.url")"
+
+if grep -Eq '(^|[^[:alnum:]_])python3([^[:alnum:]_]|$)' "${INSTALL}"; then
+  FAIL=$((FAIL + 1))
+  printf 'not ok  installer must not call python3\n'
+else
+  PASS=$((PASS + 1))
+  printf 'ok  installer must not call python3\n'
+fi
+
 # --- URL and hash guards ---
 assert_ok "accepts official shopify driver URL" \
   is_allowed_driver_url "https://cdn.shopify.com/s/files/1/0762/1853/2096/files/TriView-Driver-Mac-2.0.1.pkg"
@@ -119,6 +149,96 @@ assert_eq "untrusted live URL does not replace the official download" \
   "https://cdn.shopify.com/s/files/1/0762/1853/2096/files/TriView-Driver-Mac-2.0.1.pkg" \
   "${MAC_URL}"
 
+# Large-page regression: awk used to exit early, SIGPIPE + pipefail aborted
+# the installer with status 141 on the real ~435 KB NomaDesk page.
+large_html="${tmpdir:-/tmp}/triview-large-setup.html"
+python3 - "${FIXTURES}/official-setup.html" "${large_html}" <<'PY'
+from pathlib import Path
+import sys
+src = Path(sys.argv[1]).read_text()
+pad = ("<!-- padding after config -->\n" + ("x" * 80 + "\n")) * 6000
+Path(sys.argv[2]).write_text(src + pad)
+PY
+large_bytes="$(wc -c < "${large_html}" | tr -d ' ')"
+if [ "${large_bytes}" -ge 500000 ]; then
+  PASS=$((PASS + 1))
+  printf 'ok  large setup page fixture is at least 500 KB\n'
+else
+  FAIL=$((FAIL + 1))
+  printf 'not ok  large setup page fixture is at least 500 KB (%s bytes)\n' "${large_bytes}"
+fi
+
+if bash -c '
+  set -eu
+  set -o pipefail
+  TRIVIEW_SETUP_LIB_ONLY=1
+  # shellcheck disable=SC1091
+  . "$1"
+  html="$(cat "$2")"
+  json="$(extract_setup_config_json "$html")"
+  url="$(json_get_string "$json" "mac.url")"
+  test "$url" = "https://cdn.shopify.com/s/files/1/0762/1853/2096/files/TriView-Driver-Mac-2.0.1.pkg"
+' _ "${INSTALL}" "${large_html}"; then
+  PASS=$((PASS + 1))
+  printf 'ok  large setup page extracts Mac config under pipefail\n'
+else
+  FAIL=$((FAIL + 1))
+  printf 'not ok  large setup page extracts Mac config under pipefail\n'
+fi
+
+if bash -c '
+  set -eu
+  set -o pipefail
+  TRIVIEW_SETUP_LIB_ONLY=1
+  TRIVIEW_SETUP_HTML_FILE="$2"
+  export TRIVIEW_SETUP_HTML_FILE
+  # shellcheck disable=SC1091
+  . "$1"
+  resolve_driver_config >/dev/null
+  test "$CONFIG_SOURCE" = "live"
+  test "$MAC_SHA256" = "b9d3faa469a32283fe2219a097b9687c23d1a26469cbe083e48e156b67b78a9f"
+' _ "${INSTALL}" "${large_html}"; then
+  PASS=$((PASS + 1))
+  printf 'ok  resolve_driver_config survives a large live setup page under pipefail\n'
+else
+  FAIL=$((FAIL + 1))
+  printf 'not ok  resolve_driver_config survives a large live setup page under pipefail\n'
+fi
+
+if bash -c '
+  set -eu
+  set -o pipefail
+  TRIVIEW_SETUP_LIB_ONLY=1
+  TRIVIEW_SETUP_HTML_FILE="$2"
+  export TRIVIEW_SETUP_HTML_FILE
+  # shellcheck disable=SC1091
+  . "$1"
+  resolve_driver_config >/dev/null
+  test "$CONFIG_SOURCE" = "pinned"
+' _ "${INSTALL}" "/tmp/triview-missing-setup-page.html"; then
+  PASS=$((PASS + 1))
+  printf 'ok  live config read failure falls back to the pinned driver under pipefail\n'
+else
+  FAIL=$((FAIL + 1))
+  printf 'not ok  live config read failure falls back to the pinned driver under pipefail\n'
+fi
+
+assert_eq "safe pkg filename is kept" \
+  "TriView-Driver-Mac-2.0.1.pkg" \
+  "$(sanitize_pkg_filename "TriView-Driver-Mac-2.0.1.pkg")"
+assert_eq "path separators are stripped from the live file name" \
+  "evil.pkg" \
+  "$(sanitize_pkg_filename "../evil.pkg")"
+assert_eq "shell-special characters are rejected in the live file name" \
+  "TriView-Driver-Mac.pkg" \
+  "$(sanitize_pkg_filename "TriView;rm -rf.pkg")"
+
+TRIVIEW_SETUP_HTML_FILE="${FIXTURES}/unsafe-filename-setup.html"
+resolve_driver_config >/dev/null
+assert_eq "unsafe live file name is replaced with a safe local name" \
+  "TriView-Driver-Mac.pkg" \
+  "${MAC_FILE}"
+
 # --- checksum ---
 tmpdir="$(mktemp -d /tmp/triview-test.XXXXXX)"
 printf 'triview-test-bytes' > "${tmpdir}/sample.bin"
@@ -152,12 +272,16 @@ else
 fi
 
 # --- signature ---
-assert_ok "trusts Racer Tech Team ID signature text" \
-  signature_text_is_trusted "$(cat "${FIXTURES}/pkgutil-ok.txt")"
+assert_ok "trusts the real macOS 27.3 Racer Tech pkgutil output" \
+  signature_output_is_trusted "$(cat "${FIXTURES}/pkgutil-ok.txt")"
 assert_fail "refuses a different Team ID" \
-  signature_text_is_trusted "$(cat "${FIXTURES}/pkgutil-wrong-team.txt")"
+  signature_output_is_trusted "$(cat "${FIXTURES}/pkgutil-wrong-team.txt")"
 assert_fail "refuses an unsigned package" \
-  signature_text_is_trusted "$(cat "${FIXTURES}/pkgutil-unsigned.txt")"
+  signature_output_is_trusted "$(cat "${FIXTURES}/pkgutil-unsigned.txt")"
+assert_fail "refuses a forged leaf certificate that only mentions the Team ID" \
+  signature_output_is_trusted "$(cat "${FIXTURES}/pkgutil-forged.txt")"
+assert_fail "refuses an untrusted signature status" \
+  signature_output_is_trusted "$(cat "${FIXTURES}/pkgutil-untrusted.txt")"
 
 if (
   TRIVIEW_SETUP_LIB_ONLY=1
@@ -187,6 +311,37 @@ if (
 else
   PASS=$((PASS + 1))
   printf 'ok  verify_pkg_signature refuses the wrong signer\n'
+fi
+
+if (
+  TRIVIEW_SETUP_LIB_ONLY=1
+  TRIVIEW_MOCK_SIGNATURE_FILE="${FIXTURES}/pkgutil-forged.txt"
+  export TRIVIEW_MOCK_SIGNATURE_FILE
+  # shellcheck source=../install.sh disable=SC1091
+  . "${INSTALL}"
+  verify_pkg_signature "${tmpdir}/sample.bin"
+) >/dev/null 2>&1; then
+  FAIL=$((FAIL + 1))
+  printf 'not ok  verify_pkg_signature refuses a forged signature\n'
+else
+  PASS=$((PASS + 1))
+  printf 'ok  verify_pkg_signature refuses a forged signature\n'
+fi
+
+if (
+  TRIVIEW_SETUP_LIB_ONLY=1
+  TRIVIEW_MOCK_SIGNATURE_FILE="${FIXTURES}/pkgutil-ok.txt"
+  TRIVIEW_MOCK_SIGNATURE_STATUS=1
+  export TRIVIEW_MOCK_SIGNATURE_FILE TRIVIEW_MOCK_SIGNATURE_STATUS
+  # shellcheck source=../install.sh disable=SC1091
+  . "${INSTALL}"
+  verify_pkg_signature "${tmpdir}/sample.bin"
+) >/dev/null 2>&1; then
+  FAIL=$((FAIL + 1))
+  printf 'not ok  verify_pkg_signature refuses a failed pkgutil status\n'
+else
+  PASS=$((PASS + 1))
+  printf 'ok  verify_pkg_signature refuses a failed pkgutil status\n'
 fi
 
 # --- already installed / idempotent detection ---
@@ -263,13 +418,21 @@ else
   printf 'ok  installer does not disable Gatekeeper or SIP\n'
 fi
 
-if grep -q 'installer -pkg' "${INSTALL}" && grep -q 'administrator privileges' "${INSTALL}"; then
+if grep -q 'INSTALLER_BIN="/usr/sbin/installer"' "${INSTALL}" && grep -q 'INSTALLER_BIN} -pkg' "${INSTALL}" && grep -q 'administrator privileges' "${INSTALL}"; then
   PASS=$((PASS + 1))
-  printf 'ok  installer uses installer -pkg with administrator privileges\n'
+  printf 'ok  installer uses /usr/sbin/installer -pkg with administrator privileges\n'
 else
   FAIL=$((FAIL + 1))
-  printf 'not ok  installer uses installer -pkg with administrator privileges\n'
+  printf 'not ok  installer uses /usr/sbin/installer -pkg with administrator privileges\n'
 fi
+
+assert_eq "counts USB DISP side screens from system_profiler output" \
+  "2" \
+  "$(TRIVIEW_MOCK_DISPLAYS_FILE="${FIXTURES}/displays-usb-disp.txt" count_usb_disp_screens)"
+assert_eq "does not treat the built-in display as a TriView screen" \
+  "0" \
+  "$(TRIVIEW_MOCK_DISPLAYS="Color LCD:
+          Resolution: 3024 x 1964 Retina" count_usb_disp_screens)"
 
 if grep -q 'launchctl kickstart -k' "${INSTALL}"; then
   PASS=$((PASS + 1))
@@ -280,6 +443,7 @@ else
 fi
 
 rm -rf "${tmpdir}"
+rm -f "${large_html:-}"
 
 printf '\n%s passed, %s failed\n' "${PASS}" "${FAIL}"
 if [ "${FAIL}" -ne 0 ]; then

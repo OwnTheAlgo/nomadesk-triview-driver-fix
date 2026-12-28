@@ -22,11 +22,15 @@ PINNED_MAC_FILE="TriView-Driver-Mac-2.0.1.pkg"
 PINNED_MAC_URL="https://cdn.shopify.com/s/files/1/0762/1853/2096/files/TriView-Driver-Mac-2.0.1.pkg"
 PINNED_MAC_SHA256="b9d3faa469a32283fe2219a097b9687c23d1a26469cbe083e48e156b67b78a9f"
 REQUIRED_TEAM_ID="4U399Q8N9C"
-REQUIRED_SIGNER_NAME="Racer Tech"
+REQUIRED_LEAF_CERT="Developer ID Installer: Racer Tech Co.,LTD (4U399Q8N9C)"
+REQUIRED_ROOT_CERT="Apple Root CA"
+REQUIRED_STATUS_TEXT="signed by a developer certificate issued by Apple"
+SAFE_PKG_FALLBACK="TriView-Driver-Mac.pkg"
+INSTALLER_BIN="/usr/sbin/installer"
 OFFICIAL_SETUP_PAGE="https://www.thenomadesk.com/pages/triview-setup"
 OFFICIAL_DRIVER_PAGE="https://www.thenomadesk.com/driver"
 OFFICIAL_SUPPORT="support@thenomadesk.com"
-PAGES_URL="https://ownthealgo.github.io/triview-setup/"
+PAGES_URL="https://ownthealgo.github.io/nomadesk-triview-driver-fix/"
 OTA_HOME="https://ownthealgo.com"
 OTA_GITHUB="https://github.com/OwnTheAlgo"
 
@@ -141,10 +145,24 @@ warn_if_unsupported_mac() {
 # ---------------------------------------------------------------------------
 # Config parsing (portable — used by tests on Linux too)
 # ---------------------------------------------------------------------------
+# Write text to a temp file so later tools can read it without a pipeline.
+# Piping into awk/sed/grep that exit early sends SIGPIPE to the writer;
+# with pipefail that becomes status 141 and set -e aborts the installer.
+write_temp_text() {
+  local text="$1"
+  local tmp
+  tmp="$(mktemp "${TMPDIR:-/tmp}/triview-text.XXXXXX")" || return 1
+  printf '%s' "${text}" > "${tmp}"
+  printf '%s' "${tmp}"
+}
+
 # Extract the JSON body of <script id="nd-setup-config"> from HTML.
+# Reads from a file so awk can stop without SIGPIPE on a large page.
 extract_setup_config_json() {
   local html="$1"
-  printf '%s' "${html}" | awk '
+  local tmp json
+  tmp="$(write_temp_text "${html}")" || return 1
+  json="$(awk '
     BEGIN { grab=0 }
     {
       line=$0
@@ -161,68 +179,227 @@ extract_setup_config_json() {
         printf "%s", line
       }
     }
-  '
+  ' "${tmp}")"
+  rm -f "${tmp}"
+  printf '%s' "${json}"
 }
 
-# Pull a string field from a JSON object. Prefers python3, then perl, then a
-# conservative sed fallback for the compact one-line NomaDesk config.
+# Extract the {...} object for a top-level JSON key. Used by the fallback
+# parser so a missing Mac field cannot pick up the Windows driver values.
+json_object_slice() {
+  local json="$1"
+  local key="$2"
+  local tmp slice status
+  tmp="$(write_temp_text "${json}")" || return 1
+  local had_errexit=0
+  case $- in *e*) had_errexit=1 ;; esac
+  set +e
+  slice="$(awk -v key="${key}" '
+    { s = s $0 }
+    END {
+      needle = "\"" key "\""
+      pos = index(s, needle)
+      if (pos == 0) exit 1
+      rest = substr(s, pos + length(needle))
+      sub(/^[[:space:]]*:[[:space:]]*/, "", rest)
+      if (substr(rest, 1, 1) != "{") exit 1
+      depth = 0
+      out = ""
+      for (i = 1; i <= length(rest); i++) {
+        c = substr(rest, i, 1)
+        out = out c
+        if (c == "{") depth++
+        else if (c == "}") {
+          depth--
+          if (depth == 0) {
+            print out
+            exit 0
+          }
+        }
+      }
+      exit 1
+    }
+  ' "${tmp}")"
+  status=$?
+  if [ "${had_errexit}" -eq 1 ]; then
+    set -e
+  fi
+  rm -f "${tmp}"
+  [ "${status}" -eq 0 ] || return 1
+  printf '%s' "${slice}"
+}
+
+# Nested fallback parser. Looks only inside the requested object, never at
+# the first matching key in the whole document.
+json_get_string_fallback() {
+  local json="$1"
+  local key="$2"
+  local parent field slice value
+  parent="${key%%.*}"
+  field="${key#*.}"
+  if [ "${parent}" = "${key}" ]; then
+    slice="${json}"
+    field="${key}"
+  else
+    slice="$(json_object_slice "${json}" "${parent}")" || return 1
+  fi
+  value="$(printf '%s\n' "${slice}" | sed -n "s/.*\"${field}\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p")"
+  value="${value%%$'\n'*}"
+  [ -n "${value}" ] || return 1
+  printf '%s' "${value}"
+}
+
+json_get_string_plutil() {
+  local json="$1"
+  local key="$2"
+  local tmp out
+  [ -x /usr/bin/plutil ] || return 1
+  tmp="$(mktemp "${TMPDIR:-/tmp}/triview-json.XXXXXX")" || return 1
+  printf '%s' "${json}" > "${tmp}.json"
+  if out="$(/usr/bin/plutil -extract "${key}" raw -o - "${tmp}.json" 2>/dev/null)"; then
+    rm -f "${tmp}" "${tmp}.json"
+    [ -n "${out}" ] || return 1
+    printf '%s' "${out}"
+    return 0
+  fi
+  rm -f "${tmp}" "${tmp}.json"
+  return 1
+}
+
+json_get_string_osascript() {
+  local json="$1"
+  local key="$2"
+  local out
+  [ -x /usr/bin/osascript ] || return 1
+  out="$(/usr/bin/osascript -l JavaScript -e '
+    function run(argv) {
+      var data = JSON.parse(argv[0]);
+      var cur = data;
+      var parts = argv[1].split(".");
+      for (var i = 0; i < parts.length; i++) {
+        if (cur === null || typeof cur !== "object" || cur[parts[i]] === undefined || cur[parts[i]] === null) {
+          throw new Error("missing");
+        }
+        cur = cur[parts[i]];
+      }
+      return String(cur);
+    }
+  ' -- "${json}" "${key}" 2>/dev/null)" || return 1
+  [ -n "${out}" ] || return 1
+  printf '%s' "${out}"
+}
+
+json_get_string_perl() {
+  local json="$1"
+  local key="$2"
+  local perl_bin=""
+  if [ -x /usr/bin/perl ]; then
+    perl_bin="/usr/bin/perl"
+  elif command -v perl >/dev/null 2>&1; then
+    perl_bin="$(command -v perl)"
+  else
+    return 1
+  fi
+  local tmp value status
+  tmp="$(write_temp_text "${json}")" || return 1
+  local had_errexit=0
+  case $- in *e*) had_errexit=1 ;; esac
+  # The Perl program must stay in single quotes so the shell does not expand it.
+  set +e
+  # shellcheck disable=SC2016
+  value="$("${perl_bin}" -MJSON::PP -e '
+    my $key = shift;
+    my $path = shift;
+    open my $fh, "<", $path or exit 1;
+    local $/;
+    my $raw = <$fh>;
+    close $fh;
+    my $data = eval { JSON::PP->new->decode($raw) };
+    exit 1 unless $data && ref($data) eq "HASH";
+    my $cur = $data;
+    for my $part (split /\./, $key) {
+      exit 1 unless ref($cur) eq "HASH" && exists $cur->{$part};
+      $cur = $cur->{$part};
+    }
+    exit 1 unless defined $cur;
+    print $cur;
+  ' "${key}" "${tmp}")"
+  status=$?
+  if [ "${had_errexit}" -eq 1 ]; then
+    set -e
+  fi
+  rm -f "${tmp}"
+  [ "${status}" -eq 0 ] || return 1
+  printf '%s' "${value}"
+}
+
+# Pull a string field from a JSON object using tools that ship with macOS.
+# Do not call the system Python stub: on a stock Mac it asks to install
+# Xcode Command Line Tools.
 json_get_string() {
   local json="$1"
   local key="$2"
-  if need_cmd python3; then
-    printf '%s' "${json}" | python3 -c '
-import json, sys
-key = sys.argv[1]
-try:
-    data = json.load(sys.stdin)
-except Exception:
-    sys.exit(1)
-# Support dotted keys like mac.url
-cur = data
-for part in key.split("."):
-    if not isinstance(cur, dict) or part not in cur:
-        sys.exit(1)
-    cur = cur[part]
-if cur is None:
-    sys.exit(1)
-sys.stdout.write(str(cur))
-' "${key}"
-    return $?
+  local value=""
+  if value="$(json_get_string_plutil "${json}" "${key}")"; then
+    printf '%s' "${value}"
+    return 0
   fi
-  if need_cmd perl; then
-    printf '%s' "${json}" | perl -MJSON::PP -e '
-      my $key = shift;
-      local $/;
-      my $raw = <STDIN>;
-      my $data = eval { JSON::PP->new->decode($raw) };
-      exit 1 unless $data && ref($data) eq "HASH";
-      my $cur = $data;
-      for my $part (split /\./, $key) {
-        exit 1 unless ref($cur) eq "HASH" && exists $cur->{$part};
-        $cur = $cur->{$part};
-      }
-      exit 1 unless defined $cur;
-      print $cur;
-    ' "${key}"
-    return $?
+  if value="$(json_get_string_osascript "${json}" "${key}")"; then
+    printf '%s' "${value}"
+    return 0
   fi
-  # Last-resort extraction for compact JSON: "key":"value"
-  printf '%s' "${json}" | sed -n "s/.*\"${key##*.}\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p" | head -n 1
+  if value="$(json_get_string_perl "${json}" "${key}")"; then
+    printf '%s' "${value}"
+    return 0
+  fi
+  json_get_string_fallback "${json}" "${key}"
+}
+
+sanitize_pkg_filename() {
+  local name="$1"
+  name="${name##*/}"
+  name="${name##*\\}"
+  case "${name}" in
+    ""|*[!A-Za-z0-9._-]*)
+      printf '%s' "${SAFE_PKG_FALLBACK}"
+      return 0
+      ;;
+  esac
+  case "${name}" in
+    *.pkg) printf '%s' "${name}" ;;
+    *) printf '%s' "${SAFE_PKG_FALLBACK}" ;;
+  esac
+}
+
+posix_single_quote() {
+  local raw quoted
+  raw="$1"
+  quoted="$(printf '%s' "${raw}" | sed "s/'/'\\\\''/g")"
+  printf "'%s'" "${quoted}"
 }
 
 is_sha256() {
-  printf '%s' "$1" | grep -Eq '^[0-9a-fA-F]{64}$'
+  case "$1" in
+    *[!0-9a-fA-F]*|"") return 1 ;;
+  esac
+  [ "${#1}" -eq 64 ]
 }
 
 is_https_url() {
-  printf '%s' "$1" | grep -Eq '^https://[^[:space:]]+$'
+  case "$1" in
+    https://?*) return 0 ;;
+    *) return 1 ;;
+  esac
 }
 
 # Only download from NomaDesk / Shopify CDN hosts used by the official page.
 is_allowed_driver_url() {
   local url="$1"
   is_https_url "${url}" || return 1
-  printf '%s' "${url}" | grep -Eq '^https://(cdn\.shopify\.com|www\.thenomadesk\.com|thenomadesk\.com)/'
+  case "${url}" in
+    https://cdn.shopify.com/*|https://www.thenomadesk.com/*|https://thenomadesk.com/*) return 0 ;;
+    *) return 1 ;;
+  esac
 }
 
 normalize_sha256() {
@@ -259,7 +436,7 @@ apply_live_config() {
   fi
   MAC_URL="${url}"
   MAC_SHA256="${sha}"
-  MAC_FILE="${file:-TriView-Driver-Mac.pkg}"
+  MAC_FILE="$(sanitize_pkg_filename "${file:-$SAFE_PKG_FALLBACK}")"
   MAC_VERSION="${version:-unknown}"
   CONFIG_SOURCE="live"
   return 0
@@ -278,19 +455,31 @@ fetch_live_setup_html() {
   curl -fsSL --max-time 25 "${OFFICIAL_SETUP_PAGE}"
 }
 
-resolve_driver_config() {
-  local html json
+fallback_to_pinned_config() {
+  local reason="$1"
   use_pinned_config
-  html="$(fetch_live_setup_html 2>/dev/null || true)"
-  if [ -z "${html}" ]; then
-    say "Could not read the live NomaDesk setup page. Using the driver"
-    say "version this guide already knows (Mac ${PINNED_MAC_VERSION})."
+  say "${reason}"
+  say "Using Mac driver ${PINNED_MAC_VERSION}."
+  return 0
+}
+
+resolve_driver_config() {
+  local html="" json=""
+  use_pinned_config
+  if ! html="$(fetch_live_setup_html 2>/dev/null)"; then
+    fallback_to_pinned_config "Could not read the live NomaDesk setup page."
     return 0
   fi
-  json="$(extract_setup_config_json "${html}")"
+  if [ -z "${html}" ]; then
+    fallback_to_pinned_config "Could not read the live NomaDesk setup page."
+    return 0
+  fi
+  if ! json="$(extract_setup_config_json "${html}")"; then
+    fallback_to_pinned_config "The live NomaDesk driver details could not be read."
+    return 0
+  fi
   if [ -z "${json}" ]; then
-    say "The NomaDesk setup page did not include driver details. Using"
-    say "Mac driver ${PINNED_MAC_VERSION}."
+    fallback_to_pinned_config "The NomaDesk setup page did not include driver details."
     return 0
   fi
   if apply_live_config "${json}"; then
@@ -302,9 +491,7 @@ resolve_driver_config() {
     fi
     return 0
   fi
-  say "The live NomaDesk driver details looked incomplete, so this helper"
-  say "will use Mac driver ${PINNED_MAC_VERSION}."
-  use_pinned_config
+  fallback_to_pinned_config "The live NomaDesk driver details looked incomplete."
   return 0
 }
 
@@ -313,13 +500,15 @@ resolve_driver_config() {
 # ---------------------------------------------------------------------------
 sha256_file() {
   local path="$1"
+  local line=""
   if need_cmd shasum; then
-    shasum -a 256 "${path}" | awk '{print $1}'
+    line="$(shasum -a 256 "${path}")" || return 1
   elif need_cmd sha256sum; then
-    sha256sum "${path}" | awk '{print $1}'
+    line="$(sha256sum "${path}")" || return 1
   else
     return 1
   fi
+  printf '%s' "${line%% *}"
 }
 
 verify_sha256() {
@@ -341,37 +530,82 @@ Please download the driver from ${OFFICIAL_DRIVER_PAGE}"
   say "Checksum matches the official NomaDesk driver."
 }
 
-# pkgutil --check-signature output, or a mocked string in tests.
-signature_text_is_trusted() {
+# Parse pkgutil --check-signature output. A substring match on the Team ID
+# is not enough: the leaf certificate, Apple status, and root CA must match.
+signature_output_is_trusted() {
   local text="$1"
-  printf '%s' "${text}" | grep -q "${REQUIRED_TEAM_ID}" || return 1
-  printf '%s' "${text}" | grep -qi "${REQUIRED_SIGNER_NAME}" || return 1
-  printf '%s' "${text}" | grep -qi "Developer ID Installer" || return 1
+  local line trimmed
+  local status_ok=0
+  local leaf=""
+  local last_cert=""
+  local cert_name
+
+  while IFS= read -r line || [ -n "${line}" ]; do
+    trimmed="${line#"${line%%[![:space:]]*}"}"
+    trimmed="${trimmed%"${trimmed##*[![:space:]]}"}"
+    case "${trimmed}" in
+      Status:*)
+        case "${trimmed}" in
+          *"${REQUIRED_STATUS_TEXT}"*) status_ok=1 ;;
+        esac
+        ;;
+    esac
+    case "${trimmed}" in
+      [0-9]*.*)
+        cert_name="${trimmed#*. }"
+        if [ -z "${leaf}" ]; then
+          leaf="${cert_name}"
+        fi
+        last_cert="${cert_name}"
+        ;;
+    esac
+  done <<EOF
+${text}
+EOF
+
+  [ "${status_ok}" -eq 1 ] || return 1
+  [ "${leaf}" = "${REQUIRED_LEAF_CERT}" ] || return 1
+  [ "${last_cert}" = "${REQUIRED_ROOT_CERT}" ] || return 1
   return 0
+}
+
+# Kept for older tests; now requires the full pkgutil checks.
+signature_text_is_trusted() {
+  signature_output_is_trusted "$1"
 }
 
 read_pkg_signature() {
   local path="$1"
   if [ -n "${TRIVIEW_MOCK_SIGNATURE:-}" ]; then
     printf '%s' "${TRIVIEW_MOCK_SIGNATURE}"
-    return 0
+    return "${TRIVIEW_MOCK_SIGNATURE_STATUS:-0}"
   fi
   if [ -n "${TRIVIEW_MOCK_SIGNATURE_FILE:-}" ]; then
     cat "${TRIVIEW_MOCK_SIGNATURE_FILE}"
-    return 0
+    return "${TRIVIEW_MOCK_SIGNATURE_STATUS:-0}"
   fi
-  pkgutil --check-signature "${path}"
+  if [ -x /usr/sbin/pkgutil ]; then
+    /usr/sbin/pkgutil --check-signature "${path}"
+  else
+    pkgutil --check-signature "${path}"
+  fi
 }
 
 verify_pkg_signature() {
   local path="$1"
-  local text
-  text="$(read_pkg_signature "${path}" 2>/dev/null || true)"
-  if [ -z "${text}" ]; then
-    fail "The driver package signature could not be read, so it was not installed.
+  local text status had_errexit=0
+  case $- in *e*) had_errexit=1 ;; esac
+  set +e
+  text="$(read_pkg_signature "${path}" 2>&1)"
+  status=$?
+  if [ "${had_errexit}" -eq 1 ]; then
+    set -e
+  fi
+  if [ "${status}" -ne 0 ] || [ -z "${text}" ]; then
+    fail "The driver package signature could not be verified, so it was not installed.
 Please download the driver from ${OFFICIAL_DRIVER_PAGE}"
   fi
-  if ! signature_text_is_trusted "${text}"; then
+  if ! signature_output_is_trusted "${text}"; then
     fail "The driver is not signed by Racer Tech Co., LTD (Team ID ${REQUIRED_TEAM_ID}), so it was not installed.
 Please download the driver from ${OFFICIAL_DRIVER_PAGE}"
   fi
@@ -417,10 +651,10 @@ APPLESCRIPT
 install_pkg() {
   local pkg="$1"
   local quoted
-  quoted="$(printf '%q' "${pkg}")"
+  quoted="$(posix_single_quote "${pkg}")"
   say "macOS will ask for your Mac password so the driver can be installed."
   say "This is the same password you use to unlock this Mac."
-  if ! run_as_admin "installer -pkg ${quoted} -target /"; then
+  if ! run_as_admin "${INSTALLER_BIN} -pkg ${quoted} -target /"; then
     fail "The driver was not installed. If you cancelled the password prompt, run this helper again when you are ready."
   fi
   if ! driver_is_installed; then
@@ -484,36 +718,87 @@ prompt_tty() {
   : "${reply}"
 }
 
-count_online_displays() {
-  # Counts display entries from system_profiler. A MacBook plus two TriView
-  # screens is typically 3. Returns 0 if the tool is missing.
-  if ! need_cmd system_profiler; then
-    echo 0
+displays_text() {
+  if [ -n "${TRIVIEW_MOCK_DISPLAYS:-}" ]; then
+    printf '%s' "${TRIVIEW_MOCK_DISPLAYS}"
     return 0
   fi
-  system_profiler SPDisplaysDataType 2>/dev/null | grep -c 'Resolution:' || true
+  if [ -n "${TRIVIEW_MOCK_DISPLAYS_FILE:-}" ]; then
+    cat "${TRIVIEW_MOCK_DISPLAYS_FILE}"
+    return 0
+  fi
+  if need_cmd system_profiler; then
+    system_profiler SPDisplaysDataType 2>/dev/null || true
+  fi
+}
+
+count_usb_disp_screens() {
+  # The side screens appear as "USB DISP:" entries in SPDisplaysDataType.
+  local text count
+  text="$(displays_text)"
+  count=0
+  while IFS= read -r line || [ -n "${line}" ]; do
+    case "${line}" in
+      *"USB DISP:"*) count=$((count + 1)) ;;
+    esac
+  done <<EOF
+${text}
+EOF
+  printf '%s' "${count}"
 }
 
 usb_triview_displays_present() {
+  local text=""
   if need_cmd ioreg; then
-    ioreg -p IOUSB -l -w0 2>/dev/null | grep -q 'USB DISP' && return 0
+    text="$(ioreg -p IOUSB -l -w0 2>/dev/null || true)"
+    case "${text}" in
+      *"USB DISP"*) return 0 ;;
+    esac
   fi
   if need_cmd system_profiler; then
-    system_profiler SPUSBDataType 2>/dev/null | grep -q 'USB DISP' && return 0
+    text="$(system_profiler SPUSBDataType 2>/dev/null || true)"
+    case "${text}" in
+      *"USB DISP"*) return 0 ;;
+    esac
   fi
   return 1
 }
 
+wait_for_side_screens() {
+  local i=0
+  local count=0
+  local attempts=15
+  if [ -n "${TRIVIEW_MOCK_DISPLAYS:-}" ] || [ -n "${TRIVIEW_MOCK_DISPLAYS_FILE:-}" ]; then
+    attempts=1
+  fi
+  while [ "${i}" -lt "${attempts}" ]; do
+    count="$(count_usb_disp_screens)"
+    if [ "${count}" -ge 2 ] 2>/dev/null; then
+      printf '%s' "${count}"
+      return 0
+    fi
+    i=$((i + 1))
+    if [ "${i}" -lt "${attempts}" ]; then
+      sleep 1
+    fi
+  done
+  printf '%s' "${count}"
+}
+
 report_screen_status() {
-  local displays usb_ok
-  displays="$(count_online_displays)"
+  local screens usb_ok
+  screens="$(wait_for_side_screens)"
   usb_ok=0
   if usb_triview_displays_present; then
     usb_ok=1
   fi
   say_blank
-  if [ "${displays}" -ge 3 ] 2>/dev/null; then
-    say "Your Mac can see ${displays} displays. The side screens look online."
+  if [ "${screens}" -ge 2 ] 2>/dev/null; then
+    say "Both TriView side screens look online."
+  elif [ "${screens}" -eq 1 ] 2>/dev/null; then
+    say "Only one TriView side screen is showing so far."
+    say "If the other stays dark, confirm Screen Recording is allowed for UsbDisplay,"
+    say "then run this helper again."
   elif [ "${usb_ok}" -eq 1 ]; then
     say "The TriView is plugged in, but macOS is not showing both extra screens yet."
     say "If they stay dark, confirm Screen Recording is allowed for UsbDisplay,"
@@ -576,6 +861,20 @@ print_usage() {
   say "This downloads and installs the official NomaDesk Mac driver."
 }
 
+on_unexpected_error() {
+  local status="${1:-1}"
+  trap - ERR
+  say_blank
+  say "Sorry — setup stopped unexpectedly."
+  say "Nothing else was changed after this point."
+  say "You can download the official driver yourself here:"
+  say "  ${OFFICIAL_DRIVER_PAGE}"
+  say "NomaDesk support: ${OFFICIAL_SUPPORT}"
+  say "This guide: ${PAGES_URL}"
+  cleanup
+  exit "${status}"
+}
+
 triview_main() {
   local pkg
 
@@ -590,7 +889,9 @@ triview_main() {
   require_macos
   warn_if_unsupported_mac
 
-  TRIVIEW_TMP="$(mktemp -d /tmp/triview-setup.XXXXXX)"
+  trap 'on_unexpected_error $?' ERR
+  set -E
+  TRIVIEW_TMP="$(mktemp -d "${TMPDIR:-/tmp}/triview-setup.XXXXXX")"
   trap cleanup EXIT INT TERM
 
   say "Before you start:"
@@ -622,12 +923,11 @@ triview_main() {
   start_launch_agent
   guide_screen_recording
   restart_launch_agent
-  # Give the driver a moment to bring the virtual displays up.
-  sleep 3
+  say "Waiting for the side screens to come on..."
   report_screen_status
   finish_arrangement
   cleanup
-  trap - EXIT INT TERM
+  trap - EXIT INT TERM ERR
 }
 
 # Tests set TRIVIEW_SETUP_LIB_ONLY=1 before sourcing this file.

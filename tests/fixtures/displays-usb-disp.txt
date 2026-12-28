@@ -1,0 +1,17 @@
+Graphics/Displays:
+
+    Apple M1 Pro:
+
+      Chipset Model: Apple M1 Pro
+      Type: GPU
+      Displays:
+        Color LCD:
+          Display Type: Built-in Retina LCD
+          Resolution: 3024 x 1964 Retina
+          UI Looks like: 1512 x 982 @ 120.00Hz
+        USB DISP:
+          Resolution: 1920 x 1080 (1080p FHD - Full High Definition)
+          UI Looks like: 1920 x 1080 @ 60.00Hz
+        USB DISP:
+          Resolution: 1920 x 1080 (1080p FHD - Full High Definition)
+          UI Looks like: 1920 x 1080 @ 60.00Hz
