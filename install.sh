@@ -145,10 +145,24 @@ warn_if_unsupported_mac() {
 # ---------------------------------------------------------------------------
 # Config parsing (portable — used by tests on Linux too)
 # ---------------------------------------------------------------------------
+# Write text to a temp file so later tools can read it without a pipeline.
+# Piping into awk/sed/grep that exit early sends SIGPIPE to the writer;
+# with pipefail that becomes status 141 and set -e aborts the installer.
+write_temp_text() {
+  local text="$1"
+  local tmp
+  tmp="$(mktemp "${TMPDIR:-/tmp}/triview-text.XXXXXX")" || return 1
+  printf '%s' "${text}" > "${tmp}"
+  printf '%s' "${tmp}"
+}
+
 # Extract the JSON body of <script id="nd-setup-config"> from HTML.
+# Reads from a file so awk can stop without SIGPIPE on a large page.
 extract_setup_config_json() {
   local html="$1"
-  printf '%s' "${html}" | awk '
+  local tmp json
+  tmp="$(write_temp_text "${html}")" || return 1
+  json="$(awk '
     BEGIN { grab=0 }
     {
       line=$0
@@ -165,7 +179,9 @@ extract_setup_config_json() {
         printf "%s", line
       }
     }
-  '
+  ' "${tmp}")"
+  rm -f "${tmp}"
+  printf '%s' "${json}"
 }
 
 # Extract the {...} object for a top-level JSON key. Used by the fallback
@@ -173,7 +189,12 @@ extract_setup_config_json() {
 json_object_slice() {
   local json="$1"
   local key="$2"
-  printf '%s' "${json}" | awk -v key="${key}" '
+  local tmp slice status
+  tmp="$(write_temp_text "${json}")" || return 1
+  local had_errexit=0
+  case $- in *e*) had_errexit=1 ;; esac
+  set +e
+  slice="$(awk -v key="${key}" '
     { s = s $0 }
     END {
       needle = "\"" key "\""
@@ -198,7 +219,14 @@ json_object_slice() {
       }
       exit 1
     }
-  '
+  ' "${tmp}")"
+  status=$?
+  if [ "${had_errexit}" -eq 1 ]; then
+    set -e
+  fi
+  rm -f "${tmp}"
+  [ "${status}" -eq 0 ] || return 1
+  printf '%s' "${slice}"
 }
 
 # Nested fallback parser. Looks only inside the requested object, never at
@@ -215,7 +243,8 @@ json_get_string_fallback() {
   else
     slice="$(json_object_slice "${json}" "${parent}")" || return 1
   fi
-  value="$(printf '%s' "${slice}" | sed -n "s/.*\"${field}\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p" | awk 'NR==1 { print; exit }')"
+  value="$(printf '%s\n' "${slice}" | sed -n "s/.*\"${field}\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p")"
+  value="${value%%$'\n'*}"
   [ -n "${value}" ] || return 1
   printf '%s' "${value}"
 }
@@ -271,12 +300,20 @@ json_get_string_perl() {
   else
     return 1
   fi
+  local tmp value status
+  tmp="$(write_temp_text "${json}")" || return 1
+  local had_errexit=0
+  case $- in *e*) had_errexit=1 ;; esac
   # The Perl program must stay in single quotes so the shell does not expand it.
+  set +e
   # shellcheck disable=SC2016
-  printf '%s' "${json}" | "${perl_bin}" -MJSON::PP -e '
+  value="$("${perl_bin}" -MJSON::PP -e '
     my $key = shift;
+    my $path = shift;
+    open my $fh, "<", $path or exit 1;
     local $/;
-    my $raw = <STDIN>;
+    my $raw = <$fh>;
+    close $fh;
     my $data = eval { JSON::PP->new->decode($raw) };
     exit 1 unless $data && ref($data) eq "HASH";
     my $cur = $data;
@@ -286,7 +323,14 @@ json_get_string_perl() {
     }
     exit 1 unless defined $cur;
     print $cur;
-  ' "${key}"
+  ' "${key}" "${tmp}")"
+  status=$?
+  if [ "${had_errexit}" -eq 1 ]; then
+    set -e
+  fi
+  rm -f "${tmp}"
+  [ "${status}" -eq 0 ] || return 1
+  printf '%s' "${value}"
 }
 
 # Pull a string field from a JSON object using tools that ship with macOS.
@@ -328,7 +372,10 @@ sanitize_pkg_filename() {
 }
 
 posix_single_quote() {
-  printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+  local raw quoted
+  raw="$1"
+  quoted="$(printf '%s' "${raw}" | sed "s/'/'\\\\''/g")"
+  printf "'%s'" "${quoted}"
 }
 
 is_sha256() {
@@ -408,19 +455,31 @@ fetch_live_setup_html() {
   curl -fsSL --max-time 25 "${OFFICIAL_SETUP_PAGE}"
 }
 
-resolve_driver_config() {
-  local html json
+fallback_to_pinned_config() {
+  local reason="$1"
   use_pinned_config
-  html="$(fetch_live_setup_html 2>/dev/null || true)"
-  if [ -z "${html}" ]; then
-    say "Could not read the live NomaDesk setup page. Using the driver"
-    say "version this guide already knows (Mac ${PINNED_MAC_VERSION})."
+  say "${reason}"
+  say "Using Mac driver ${PINNED_MAC_VERSION}."
+  return 0
+}
+
+resolve_driver_config() {
+  local html="" json=""
+  use_pinned_config
+  if ! html="$(fetch_live_setup_html 2>/dev/null)"; then
+    fallback_to_pinned_config "Could not read the live NomaDesk setup page."
     return 0
   fi
-  json="$(extract_setup_config_json "${html}")"
+  if [ -z "${html}" ]; then
+    fallback_to_pinned_config "Could not read the live NomaDesk setup page."
+    return 0
+  fi
+  if ! json="$(extract_setup_config_json "${html}")"; then
+    fallback_to_pinned_config "The live NomaDesk driver details could not be read."
+    return 0
+  fi
   if [ -z "${json}" ]; then
-    say "The NomaDesk setup page did not include driver details. Using"
-    say "Mac driver ${PINNED_MAC_VERSION}."
+    fallback_to_pinned_config "The NomaDesk setup page did not include driver details."
     return 0
   fi
   if apply_live_config "${json}"; then
@@ -432,9 +491,7 @@ resolve_driver_config() {
     fi
     return 0
   fi
-  say "The live NomaDesk driver details looked incomplete, so this helper"
-  say "will use Mac driver ${PINNED_MAC_VERSION}."
-  use_pinned_config
+  fallback_to_pinned_config "The live NomaDesk driver details looked incomplete."
   return 0
 }
 
@@ -443,13 +500,15 @@ resolve_driver_config() {
 # ---------------------------------------------------------------------------
 sha256_file() {
   local path="$1"
+  local line=""
   if need_cmd shasum; then
-    shasum -a 256 "${path}" | awk '{print $1}'
+    line="$(shasum -a 256 "${path}")" || return 1
   elif need_cmd sha256sum; then
-    sha256sum "${path}" | awk '{print $1}'
+    line="$(sha256sum "${path}")" || return 1
   else
     return 1
   fi
+  printf '%s' "${line%% *}"
 }
 
 verify_sha256() {
@@ -482,7 +541,8 @@ signature_output_is_trusted() {
   local cert_name
 
   while IFS= read -r line || [ -n "${line}" ]; do
-    trimmed="$(printf '%s' "${line}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+    trimmed="${line#"${line%%[![:space:]]*}"}"
+    trimmed="${trimmed%"${trimmed##*[![:space:]]}"}"
     case "${trimmed}" in
       Status:*)
         case "${trimmed}" in
@@ -533,11 +593,14 @@ read_pkg_signature() {
 
 verify_pkg_signature() {
   local path="$1"
-  local text status
+  local text status had_errexit=0
+  case $- in *e*) had_errexit=1 ;; esac
   set +e
   text="$(read_pkg_signature "${path}" 2>&1)"
   status=$?
-  set -e
+  if [ "${had_errexit}" -eq 1 ]; then
+    set -e
+  fi
   if [ "${status}" -ne 0 ] || [ -z "${text}" ]; then
     fail "The driver package signature could not be verified, so it was not installed.
 Please download the driver from ${OFFICIAL_DRIVER_PAGE}"
@@ -673,8 +736,15 @@ count_usb_disp_screens() {
   # The side screens appear as "USB DISP:" entries in SPDisplaysDataType.
   local text count
   text="$(displays_text)"
-  count="$(printf '%s\n' "${text}" | grep -c 'USB DISP:' || true)"
-  printf '%s' "${count:-0}"
+  count=0
+  while IFS= read -r line || [ -n "${line}" ]; do
+    case "${line}" in
+      *"USB DISP:"*) count=$((count + 1)) ;;
+    esac
+  done <<EOF
+${text}
+EOF
+  printf '%s' "${count}"
 }
 
 usb_triview_displays_present() {
@@ -791,6 +861,20 @@ print_usage() {
   say "This downloads and installs the official NomaDesk Mac driver."
 }
 
+on_unexpected_error() {
+  local status="${1:-1}"
+  trap - ERR
+  say_blank
+  say "Sorry — setup stopped unexpectedly."
+  say "Nothing else was changed after this point."
+  say "You can download the official driver yourself here:"
+  say "  ${OFFICIAL_DRIVER_PAGE}"
+  say "NomaDesk support: ${OFFICIAL_SUPPORT}"
+  say "This guide: ${PAGES_URL}"
+  cleanup
+  exit "${status}"
+}
+
 triview_main() {
   local pkg
 
@@ -805,6 +889,8 @@ triview_main() {
   require_macos
   warn_if_unsupported_mac
 
+  trap 'on_unexpected_error $?' ERR
+  set -E
   TRIVIEW_TMP="$(mktemp -d "${TMPDIR:-/tmp}/triview-setup.XXXXXX")"
   trap cleanup EXIT INT TERM
 
@@ -841,7 +927,7 @@ triview_main() {
   report_screen_status
   finish_arrangement
   cleanup
-  trap - EXIT INT TERM
+  trap - EXIT INT TERM ERR
 }
 
 # Tests set TRIVIEW_SETUP_LIB_ONLY=1 before sourcing this file.

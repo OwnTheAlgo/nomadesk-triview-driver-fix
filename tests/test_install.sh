@@ -149,6 +149,80 @@ assert_eq "untrusted live URL does not replace the official download" \
   "https://cdn.shopify.com/s/files/1/0762/1853/2096/files/TriView-Driver-Mac-2.0.1.pkg" \
   "${MAC_URL}"
 
+# Large-page regression: awk used to exit early, SIGPIPE + pipefail aborted
+# the installer with status 141 on the real ~435 KB NomaDesk page.
+large_html="${tmpdir:-/tmp}/triview-large-setup.html"
+python3 - "${FIXTURES}/official-setup.html" "${large_html}" <<'PY'
+from pathlib import Path
+import sys
+src = Path(sys.argv[1]).read_text()
+pad = ("<!-- padding after config -->\n" + ("x" * 80 + "\n")) * 6000
+Path(sys.argv[2]).write_text(src + pad)
+PY
+large_bytes="$(wc -c < "${large_html}" | tr -d ' ')"
+if [ "${large_bytes}" -ge 500000 ]; then
+  PASS=$((PASS + 1))
+  printf 'ok  large setup page fixture is at least 500 KB\n'
+else
+  FAIL=$((FAIL + 1))
+  printf 'not ok  large setup page fixture is at least 500 KB (%s bytes)\n' "${large_bytes}"
+fi
+
+if bash -c '
+  set -eu
+  set -o pipefail
+  TRIVIEW_SETUP_LIB_ONLY=1
+  # shellcheck disable=SC1091
+  . "$1"
+  html="$(cat "$2")"
+  json="$(extract_setup_config_json "$html")"
+  url="$(json_get_string "$json" "mac.url")"
+  test "$url" = "https://cdn.shopify.com/s/files/1/0762/1853/2096/files/TriView-Driver-Mac-2.0.1.pkg"
+' _ "${INSTALL}" "${large_html}"; then
+  PASS=$((PASS + 1))
+  printf 'ok  large setup page extracts Mac config under pipefail\n'
+else
+  FAIL=$((FAIL + 1))
+  printf 'not ok  large setup page extracts Mac config under pipefail\n'
+fi
+
+if bash -c '
+  set -eu
+  set -o pipefail
+  TRIVIEW_SETUP_LIB_ONLY=1
+  TRIVIEW_SETUP_HTML_FILE="$2"
+  export TRIVIEW_SETUP_HTML_FILE
+  # shellcheck disable=SC1091
+  . "$1"
+  resolve_driver_config >/dev/null
+  test "$CONFIG_SOURCE" = "live"
+  test "$MAC_SHA256" = "b9d3faa469a32283fe2219a097b9687c23d1a26469cbe083e48e156b67b78a9f"
+' _ "${INSTALL}" "${large_html}"; then
+  PASS=$((PASS + 1))
+  printf 'ok  resolve_driver_config survives a large live setup page under pipefail\n'
+else
+  FAIL=$((FAIL + 1))
+  printf 'not ok  resolve_driver_config survives a large live setup page under pipefail\n'
+fi
+
+if bash -c '
+  set -eu
+  set -o pipefail
+  TRIVIEW_SETUP_LIB_ONLY=1
+  TRIVIEW_SETUP_HTML_FILE="$2"
+  export TRIVIEW_SETUP_HTML_FILE
+  # shellcheck disable=SC1091
+  . "$1"
+  resolve_driver_config >/dev/null
+  test "$CONFIG_SOURCE" = "pinned"
+' _ "${INSTALL}" "/tmp/triview-missing-setup-page.html"; then
+  PASS=$((PASS + 1))
+  printf 'ok  live config read failure falls back to the pinned driver under pipefail\n'
+else
+  FAIL=$((FAIL + 1))
+  printf 'not ok  live config read failure falls back to the pinned driver under pipefail\n'
+fi
+
 assert_eq "safe pkg filename is kept" \
   "TriView-Driver-Mac-2.0.1.pkg" \
   "$(sanitize_pkg_filename "TriView-Driver-Mac-2.0.1.pkg")"
@@ -369,6 +443,7 @@ else
 fi
 
 rm -rf "${tmpdir}"
+rm -f "${large_html:-}"
 
 printf '\n%s passed, %s failed\n' "${PASS}" "${FAIL}"
 if [ "${FAIL}" -ne 0 ]; then
