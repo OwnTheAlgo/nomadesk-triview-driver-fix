@@ -18,7 +18,7 @@ jobs:
       - name: Decode QR code
         run: |
           decoded="$(zbarimg --quiet --raw assets/qr-triview-setup.png)"
-          test "$decoded" = "https://ownthealgo.github.io/triview-setup/"
+          test "$decoded" = "https://ownthealgo.github.io/nomadesk-triview-driver-fix/"
       - name: Confirm vendor driver is not committed
         run: |
           if git ls-files | grep -Ei '\.(pkg|exe)$'; then
@@ -33,7 +33,8 @@ jobs:
           grep -q "Own The Algo" index.html
           grep -q "not affiliated with NomaDesk or Racer Tech" index.html
           grep -q "assets/qr-triview-setup.png" index.html
-          grep -q "https://ownthealgo.github.io/triview-setup/" index.html
+          grep -q "https://ownthealgo.github.io/nomadesk-triview-driver-fix/" index.html
+          grep -q "NomaDesk TriView Mac Driver Fix" index.html README.md
           grep -q 'mktemp -t triview-install' index.html
           if grep -q '/tmp/triview-install.sh' index.html app.js README.md; then
             echo "Install command should not use a fixed /tmp/triview-install.sh path."

@@ -1,10 +1,10 @@
-# TriView setup for Mac
+# NomaDesk TriView Mac Driver Fix
 
-Easy setup for the NomaDesk TriView portable dual-screen monitor, provided by [Own The Algo](https://ownthealgo.com) ([GitHub](https://github.com/OwnTheAlgo)).
+Easy Mac driver installer and setup fix for the NomaDesk TriView portable dual-screen monitor (RacerUSB / UsbDisplay), provided by [Own The Algo](https://ownthealgo.com) ([GitHub](https://github.com/OwnTheAlgo)).
 
-This is an independent community guide. It is not affiliated with NomaDesk or Racer Tech.
+This guide covers the macOS Gatekeeper block and the Screen Recording permission UsbDisplay needs. It is an independent community guide, not affiliated with NomaDesk or Racer Tech.
 
-**Start here:** [https://ownthealgo.github.io/triview-setup/](https://ownthealgo.github.io/triview-setup/)
+**Start here:** [https://ownthealgo.github.io/nomadesk-triview-driver-fix/](https://ownthealgo.github.io/nomadesk-triview-driver-fix/)
 
 ![QR code that opens the TriView setup page](assets/qr-triview-setup.png)
 
@@ -25,7 +25,7 @@ A copy-and-paste command is the reliable path for most people. A helper download
 3. Paste this command and press Return:
 
 ```bash
-triview_installer="$(mktemp -t triview-install)" && curl -fsSL https://ownthealgo.github.io/triview-setup/install.sh -o "$triview_installer" && bash "$triview_installer"
+triview_installer="$(mktemp -t triview-install)" && curl -fsSL https://ownthealgo.github.io/nomadesk-triview-driver-fix/install.sh -o "$triview_installer" && bash "$triview_installer"
 ```
 
 4. Enter your Mac password when asked. The characters stay hidden. That is normal.
@@ -39,7 +39,7 @@ triview_installer="$(mktemp -t triview-install)" && curl -fsSL https://ownthealg
 If GitHub Pages is not live yet, use the repository copy of the same script:
 
 ```bash
-triview_installer="$(mktemp -t triview-install)" && curl -fsSL https://raw.githubusercontent.com/OwnTheAlgo/triview-setup/main/install.sh -o "$triview_installer" && bash "$triview_installer"
+triview_installer="$(mktemp -t triview-install)" && curl -fsSL https://raw.githubusercontent.com/OwnTheAlgo/nomadesk-triview-driver-fix/main/install.sh -o "$triview_installer" && bash "$triview_installer"
 ```
 
 ### What the Mac helper does
@@ -104,7 +104,7 @@ The landing page is a static site at the repository root. After this change is o
 1. Open **Settings → Pages**.
 2. Set **Source** to **Deploy from a branch**.
 3. Choose branch **main** and folder **/ (root)**.
-4. Save. The site should appear at [https://ownthealgo.github.io/triview-setup/](https://ownthealgo.github.io/triview-setup/).
+4. Save. The site should appear at [https://ownthealgo.github.io/nomadesk-triview-driver-fix/](https://ownthealgo.github.io/nomadesk-triview-driver-fix/).
 
 A GitHub Actions workflow is also included if you prefer **Source: GitHub Actions**.
 

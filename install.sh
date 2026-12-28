@@ -30,7 +30,7 @@ INSTALLER_BIN="/usr/sbin/installer"
 OFFICIAL_SETUP_PAGE="https://www.thenomadesk.com/pages/triview-setup"
 OFFICIAL_DRIVER_PAGE="https://www.thenomadesk.com/driver"
 OFFICIAL_SUPPORT="support@thenomadesk.com"
-PAGES_URL="https://ownthealgo.github.io/triview-setup/"
+PAGES_URL="https://ownthealgo.github.io/nomadesk-triview-driver-fix/"
 OTA_HOME="https://ownthealgo.com"
 OTA_GITHUB="https://github.com/OwnTheAlgo"
 
