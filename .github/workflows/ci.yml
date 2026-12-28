@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: sudo apt-get update && sudo apt-get install -y shellcheck zbar-tools
+      - name: Lint installer
+        run: shellcheck -x install.sh tests/test_install.sh
+      - name: Run portable installer tests
+        run: bash tests/test_install.sh
+      - name: Decode QR code
+        run: |
+          decoded="$(zbarimg --quiet --raw assets/qr-triview-setup.png)"
+          test "$decoded" = "https://ownthealgo.github.io/triview-setup/"
+      - name: Confirm vendor driver is not committed
+        run: |
+          if git ls-files | grep -Ei '\.(pkg|exe)$'; then
+            echo "Vendor driver binaries must not be committed."
+            exit 1
+          fi
+      - name: Check landing page essentials
+        run: |
+          grep -q "Open this page on your Mac" index.html
+          grep -q "Copy the link" index.html
+          grep -q "cdn.shopify.com/s/files/1/0762/1853/2096/files/TriView-Driver-Windows-2024.9.13.exe" index.html
+          grep -q "Own The Algo" index.html
+          grep -q "not affiliated with NomaDesk or Racer Tech" index.html
+          grep -q "assets/qr-triview-setup.png" index.html
+          grep -q "https://ownthealgo.github.io/triview-setup/" index.html
