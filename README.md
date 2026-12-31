@@ -99,14 +99,7 @@ The tests cover config parsing, checksum and signature checks, future official v
 
 ## GitHub Pages
 
-The landing page is a static site at the repository root. After this change is on `main`:
-
-1. Open **Settings → Pages**.
-2. Set **Source** to **Deploy from a branch**.
-3. Choose branch **main** and folder **/ (root)**.
-4. Save. The site should appear at [https://ownthealgo.github.io/nomadesk-triview-driver-fix/](https://ownthealgo.github.io/nomadesk-triview-driver-fix/).
-
-A GitHub Actions workflow is also included if you prefer **Source: GitHub Actions**.
+The landing page is a static site at the repository root. GitHub Pages publishes it from **main** and **/ (root)** at [https://ownthealgo.github.io/nomadesk-triview-driver-fix/](https://ownthealgo.github.io/nomadesk-triview-driver-fix/). Each push to `main` starts GitHub's built-in Pages build. `.nojekyll` keeps GitHub from running Jekyll on the files.
 
 ## More from Own The Algo
 
